@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Modell-Cache und Laufzeitartefakte (nicht für die Abgabe nötig)
+.hf-cache/
+models/
+results/
+*.log
+
+# Lokal konfigurierte Umgebung
+.env
