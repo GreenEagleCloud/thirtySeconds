@@ -1,0 +1,132 @@
+services:
+
+  classifier-service:
+    build: .
+    image: thirtysseconds-classifier:latest
+    ports:
+      - "8080:8080"
+    environment:
+      MODEL_ID: "facebook/bart-large-mnli"
+      MODEL_DEVICE: "-1"                # -1 = CPU
+      TORCH_NUM_THREADS: "${TORCH_NUM_THREADS:-8}"
+      MAX_LENGTH: "256"
+      MULTI_LABEL: "false"
+      BATCH_WINDOW_MS: "${BATCH_WINDOW_MS:-200}"   # Trigger 1
+      MAX_BATCH_SIZE: "${MAX_BATCH_SIZE:-8}"       # Trigger 2
+      MAX_QUEUE_SIZE: "${MAX_QUEUE_SIZE:-64}"
+      HYPOTHESIS_TEMPLATE: "This comment is {}."
+      CANDIDATE_LABELS: '["critical","supportive","sarcastic","off topic","outraged","conspiratorial"]'
+      MODEL_MAX_BATCH: "64"             # (Text,Hypothese)-Paare pro Forward-Pass
+      HF_HOME: "/models"
+      TRANSFORMERS_CACHE: "/models"
+      TOKENIZERS_PARALLELISM: "false"
+      LOG_LEVEL: "INFO"
+    volumes:
+      # Named Volume: Docker füllt es beim ersten Start mit dem Inhalt des Image-Pfads
+      # (/models enthält das im Build vorgeladene Modell) → kein Download nötig und
+      # der Cache überlebt Container-Neustarts / MODEL_ID-Wechsel.
+      - hf-cache:/models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          # Muster aus 04_scaling_cpu_limits: Limits machen Messwerte vergleichbar.
+          # Kleiner Laptop: CPU_LIMIT=2 TORCH_NUM_THREADS=2 docker compose up -d
+          # (dann ist die CPU der Engpass und der Batch-Gewinn schrumpft – siehe README).
+          cpus: "${CPU_LIMIT:-8}"
+          memory: 8G
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--web.enable-remote-write-receiver"   # nur für k6-Remote-Write nötig
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Nur relevant, wenn der Dienst `grafana-image-renderer` (Profile "render") läuft:
+      # erlaubt PNG-Export des Dashboards über /render/d/<uid>.
+      GF_RENDERING_SERVER_URL: http://grafana-image-renderer:8081/render
+      GF_RENDERING_CALLBACK_URL: http://grafana:3000/
+      GF_LOG_PLUGIN_PATH: /var/lib/grafana/plugins/grafana-image-renderer/
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+    depends_on:
+      classifier-service:
+        condition: service_healthy
+      prometheus:
+        condition: service_started
+
+  # Lasttest (optional): docker compose --profile load run --rm loadtest
+  #   eigene Parameter (Args ersetzen den Service-Befehl komplett, daher inkl. Skript):
+  #   docker compose --profile load run --rm loadtest \
+  #     python scripts/loadtest.py --url http://classifier-service:8080 --rate 4 --duration 60
+  loadtest:
+    build: .
+    image: thirtysseconds-classifier:latest
+    profiles: ["load"]
+    command: python scripts/loadtest.py --url http://classifier-service:8080 --rate 8 --duration 120 --concurrency 16
+    depends_on:
+      classifier-service:
+        condition: service_healthy
+
+  # Alternative zum Python-Lasttest: docker compose --profile load run --rm k6
+  k6:
+    image: grafana/k6:0.54.0
+    profiles: ["load"]
+    environment:
+      BASE_URL: http://classifier-service:8080
+      K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
+    command: ["run", "-o", "experimental-prometheus-rw", "/scripts/classify.js"]
+    volumes:
+      - ./k6:/scripts
+    depends_on:
+      classifier-service:
+        condition: service_healthy
+      prometheus:
+        condition: service_started
+
+  # Fallback, falls das Modell nicht im Image liegen soll (Strategie B in plan/05):
+  #   docker compose run --rm model-seed
+  model-seed:
+    build: .
+    image: thirtysseconds-classifier:latest
+    profiles: ["seed"]
+    entrypoint: ["huggingface-cli", "download", "facebook/bart-large-mnli", "--cache-dir", "/models"]
+    command: []
+    volumes:
+      - hf-cache:/models
+
+  # Optional: Grafana Image Renderer, um das Dashboard als PNG zu exportieren
+  #   docker compose --profile render run -d --name grafana-image-renderer grafana-image-renderer
+  #   curl -u admin:admin -o docs/screenshot_dashboard.png \
+  #     "http://localhost:3000/render/d/nlp-classifier?width=1600&height=1100&timeout=60"
+  grafana-image-renderer:
+    image: grafana/grafana-image-renderer:3.5.0
+    profiles: ["render"]
+    environment:
+      RENDERING_ARGS: "--no-sandbox,--disable-gpu,--window-size=1600x1100"
+      RENDERING_SYNC_EVENTS: "true"
+      RENDERING_TIMEOUT: 60000
+      PUPPETEER_TIMEOUT: 60000
+    ports:
+      - "8081:8081"
+
+volumes:
+  hf-cache:
