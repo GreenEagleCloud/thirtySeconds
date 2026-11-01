@@ -1,0 +1,192 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "30Sekunden Comment Classifier: Zero-Shot-Classification mit Microbatching (200 ms Fenster oder 8 Kommentare) und Prometheus-Metriken.",
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "tags": ["nlp", "microbatching", "30sekunden", "prometheus"],
+  "time": { "from": "now-15m", "to": "now" },
+  "timezone": "",
+  "title": "30Sekunden NLP Classifier – Microbatching",
+  "uid": "nlp-classifier",
+  "version": 1,
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Kommentare pro Sekunde",
+      "description": "Durchsatz: sum(rate(comments_classified_total[1m]))",
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 7 },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "expr": "sum(rate(comments_classified_total[1m]))",
+          "legendFormat": "comments/s"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Ø Batch-Grösse (Beweis Microbatching)",
+      "description": "batch_size_sum / batch_size_count – Werte > 1 zeigen gebatchte Inferenz.",
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 7 },
+      "fieldConfig": {
+        "defaults": { "unit": "none", "min": 0, "max": 8, "colorMode": "value" },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "area", "textMode": "auto" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "expr": "sum(rate(batch_size_sum[1m])) / sum(rate(batch_size_count[1m]))",
+          "legendFormat": "Ø batch size"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "p95 Request-Latenz /classify",
+      "description": "Inkl. Wartezeit im Microbatch: http_request_duration_seconds (Quantil der Summe).",
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 7 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{endpoint=\"/classify\"}[1m])) by (le))",
+          "legendFormat": "p95 /classify"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "expr": "histogram_quantile(0.50, sum(rate(http_request_duration_seconds_bucket{endpoint=\"/classify\"}[1m])) by (le))",
+          "legendFormat": "p50 /classify"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Queue-Grösse",
+      "description": "microbatch_queue_size ist ein Gauge – direkt plotten, nicht raten.",
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "gridPos": { "x": 0, "y": 7, "w": 8, "h": 7 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "expr": "microbatch_queue_size",
+          "legendFormat": "queue items"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "p95 Wartezeit im Microbatch",
+      "description": "batch_wait_time_seconds – unter normalem Lastbild ≈ 0.2 s (= Batch-Fenster).",
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "gridPos": { "x": 8, "y": 7, "w": 8, "h": 7 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "expr": "histogram_quantile(0.95, sum(rate(batch_wait_time_seconds_bucket[1m])) by (le))",
+          "legendFormat": "p95 wartezeit"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "expr": "histogram_quantile(0.50, sum(rate(batch_wait_time_seconds_bucket[1m])) by (le))",
+          "legendFormat": "p50 wartezeit"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "p95 Modell-Inferenz pro Batch",
+      "description": "batch_inference_duration_seconds – ein Durchlauf durch bart-large-mnli pro Batch.",
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "gridPos": { "x": 16, "y": 7, "w": 8, "h": 7 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "expr": "histogram_quantile(0.95, sum(rate(batch_inference_duration_seconds_bucket[1m])) by (le))",
+          "legendFormat": "p95 inferenz/batch"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "barchart",
+      "title": "Kommentare nach Label",
+      "description": "comments_classified_by_label_total – Verteilung der vorhergesagten Labels.",
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "gridPos": { "x": 0, "y": 14, "w": 16, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "expr": "sum(increase(comments_classified_by_label_total[5m])) by (label)",
+          "legendFormat": "{{label}}"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Batches pro Sekunde",
+      "description": "sum(rate(batches_processed_total[1m])) – wenig Batches bei vielen Kommentaren = gutes Batching.",
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "gridPos": { "x": 16, "y": 14, "w": 8, "h": 8 },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "Prometheus" },
+          "expr": "sum(rate(batches_processed_total[1m]))",
+          "legendFormat": "batches/s"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "text",
+      "title": "Microbatching – Lesehilfe",
+      "gridPos": { "x": 0, "y": 22, "w": 24, "h": 4 },
+      "options": {
+        "mode": "markdown",
+        "content": "**Trigger:** ein Batch startet, wenn 200 ms seit dem ersten Item vergangen sind **oder** 8 Kommentare gesammelt sind.\n\n**Richtig lesen:** Ø Batch-Grösse > 1 und Batches/s klein → Microbatching wirkt. p95 Wartezeit ≈ 0.2 s → Fenster greift. Queue-Grösse steigt → Modell ist der Engpass (Rate senken oder Batch vergrössern)."
+      }
+    }
+  ]
+}
+
