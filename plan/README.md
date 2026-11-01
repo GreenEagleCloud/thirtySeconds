@@ -177,3 +177,33 @@ Abgabe- und Bewertungsschritte: [07_abgabe_checkliste.md](07_abgabe_checkliste.m
 5. Iteration: Fenster/Grösse variieren (200/8 vs 50/1 vs 500/8) und Auswirkung im Dashboard dokumentieren.
 
 Jeder Schritt endet mit einem ausführbaren Befehl – nicht mit „fertig programmiert“.
+
+---
+
+## 11. Umsetzungsstand (1. November 2026)
+
+Umgesetzt in [`../classifier/`](../classifier/) – alle vier Phasen inklusive Docker-Stack,
+Dashboard und Screenshot. Verifikation:
+
+| Phase | Abnahnekriterium | Ergebnis |
+| --- | --- | --- |
+| 1 | Modell läuft, `POST /classify` liefert Label + Score | `{"comment","label","score"}` ✓, Modell-Load 0.7 s |
+| 2 | Beide Trigger (200 ms / 8) nachweisbar | `scripts/verify_batching.py`: 4/4 Fälle OK, 5 pytest-Tests OK |
+| 3 | Alle 7 Pflichtmetriken, Prometheus-Target UP | `/metrics` zeigt alle 7, Target `classifier-service:8080` = UP |
+| 4 | Dashboard mit Panels + Lasttest + Screenshot | 8 Panels mit Daten, Ø Batch-Grösse 4, `docs/screenshot_dashboard.png` |
+
+### Abweichungen vom Plan (bewusste Entscheidungen, begründet im README)
+
+| Plan | Umsetzung | Grund |
+| --- | --- | --- |
+| Labels deutsch (Beispiel aus dem Aufgabenblatt) | Default englisch (`critical`, `supportive`, …), deutsch per ENV | `bart-large-mnli` ist ein englisches NLI-Modell; gemessen 5/8 statt 2/8 Treffer (`scripts/eval_labels.py`) |
+| `pipeline(list)` batcht automatisch | `batch_size=len(batch)*len(labels)` explizit übergeben (`MODEL_MAX_BATCH`) | Pipeline chunkt Paare standardmäßig mit 1 – ohne dieses Argument wäre „Batching“ nur eine Schleife |
+| `TORCH_NUM_THREADS=2`, `cpus: 2.0` | ENV-gesteuert, Default 8 (`TORCH_NUM_THREADS`, `CPU_LIMIT`) | Auf 2 CPUs ist die CPU der Engpass; der Batch-Gewinn wird erst ab mehr Threads/GPU im Durchsatz sichtbar (README §6) |
+| Modell-Pre-Download via `pipeline()` im Build | `huggingface_hub.snapshot_download()` mit `allow_patterns` | lädt ohne Modell in den RAM, kein Flax/ONNX-Ballast |
+| Lasttest closed-loop | open loop (Sendezeitplan) | `--rate` bleibt die Angebotsrate; Queue-Wachstum und 503 werden messbar statt versteckt |
+| k6 optional | enthalten (`k6/classify.js` + Profil `load`) | nicht für die Messreihe verwendet; Python-Lasttest steuert Rate/Label-Mix besser |
+
+Messtabelle A/B/C (2 req/s, 60 s, 8 CPUs): siehe `classifier/README.md` §6 –
+Ø Batch-Grösse 4 (A) vs 1 (B), Modellzeit pro Kommentar 0.74 s vs 0.97 s,
+p95 Batch-Wartezeit 0.29 s vs 4.18 s.
+
